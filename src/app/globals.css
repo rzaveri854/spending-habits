@@ -90,3 +90,11 @@ progress::-moz-progress-bar { background: var(--orange); }
   .transaction-card { padding: 16px; }
   .heading { margin-bottom: 18px; }
 }
+
+.budget-form { display: grid; gap: 13px; margin-bottom: 24px; }
+.budget-form h2 { margin-top: 5px; }
+.budget-edit-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; border: 1px solid var(--line); border-radius: 15px; background: var(--card); padding: 8px 12px 12px; }
+.budget-edit-row legend { padding: 0 4px; font-size: 14px; font-weight: 650; }
+.budget-field { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+.budget-field input { width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); color: var(--ink); padding: 8px; font-size: 16px; }
+.budget-form [role="alert"] { color: var(--brick); }

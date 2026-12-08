@@ -6,6 +6,8 @@ import { createContext, useContext, useEffect, useReducer, useState, type ReactN
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowDownLeft, ArrowRight, CalendarDays, Check, ChevronRight, Coffee, Compass, CreditCard, Fuel, House, List, Music2, ReceiptText, RotateCcw, Settings2, ShoppingBag, ShoppingBasket, Utensils } from "lucide-react";
 import { Button } from "./ui/button";
+import { BudgetForm } from "./budget-form";
+import { budgetStorageKey, defaultBudget, isValidBudget, type Budget } from "../lib/budget";
 import { categories, money, reviewReducer, sampleBudget, transactions, type Category, type Decision, type ReviewAction } from "../lib/review";
 
 const nav = [
@@ -16,11 +18,17 @@ const nav = [
 ];
 const icons = { groceries: ShoppingBasket, coffee: Coffee, outdoors: Compass, transport: Fuel, food: Utensils, music: Music2, shop: ShoppingBag };
 const ReviewContext = createContext<{ decisions: Decision[]; dispatch: (action: ReviewAction) => void }>({ decisions: [], dispatch: () => {} });
+const BudgetContext = createContext({
+  budget: defaultBudget,
+  ready: false,
+  saveBudget: (_budget: Budget): boolean => false,
+});
 const storageKey = "tally.review.v1";
 
 export function Shell({ children }: { children: ReactNode }) {
   const [decisions, update] = useReducer(reviewReducer, []);
   const [ready, setReady] = useState(false);
+  const [budget, setBudget] = useState(defaultBudget);
   const pathname = usePathname();
   useEffect(() => {
     try {
@@ -33,6 +41,10 @@ export function Shell({ children }: { children: ReactNode }) {
         }
       }
     } catch { /* An unavailable browser store leaves the sample session in memory. */ }
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(budgetStorageKey) ?? "null");
+      if (isValidBudget(saved)) setBudget(saved);
+    } catch { /* Use default settings if storage is unavailable. */ }
     setReady(true);
   }, []);
   useEffect(() => {
@@ -40,8 +52,18 @@ export function Shell({ children }: { children: ReactNode }) {
       try { localStorage.setItem(storageKey, JSON.stringify(decisions)); } catch { /* Keep the current session usable. */ }
     }
   }, [ready, decisions]);
+  function saveBudget(next: Budget) {
+    try {
+      localStorage.setItem(budgetStorageKey, JSON.stringify(next));
+      setBudget(next);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   const pending = transactions.length - decisions.filter(({ category }) => category !== null).length;
   return (
+    <BudgetContext.Provider value={{ budget, ready, saveBudget }}>
     <ReviewContext.Provider value={{ decisions, dispatch: update }}>
       <header className="topbar">
         <div className="topbar-inner">
@@ -61,6 +83,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </nav>
     </ReviewContext.Provider>
+    </BudgetContext.Provider>
   );
 }
 
@@ -80,7 +103,9 @@ export function Home() {
     }
   }
   const total = transactions.reduce((sum, txn) => sum + txn.cents, 0);
-  const { incomeCents, savingsGoalCents, categoryGoals } = sampleBudget;
+  const { budget } = useContext(BudgetContext);
+  const { incomeCents } = budget;
+  const { savingsGoalCents } = sampleBudget;
   const savings = incomeCents - total;
   const savingsGap = savingsGoalCents - savings;
   return (
@@ -111,12 +136,12 @@ export function Home() {
         <ul className="rows">
           {categories.map(category => {
             const spent = categoryTotals.get(category) ?? 0;
-            const goal = categoryGoals[category];
+            const { name, goalCents: goal } = budget.categories[category];
             const remaining = goal - spent;
             return (
               <li className="row budget-row" key={category}>
-                <div className="budget-detail"><strong>{category}</strong><span>{money(spent)} of {money(goal)}</span></div>
-                <progress className={remaining < 0 ? "over-budget" : undefined} aria-label={`${category} budget used`} value={Math.min(spent, goal)} max={goal} />
+                <div className="budget-detail"><strong>{name}</strong><span>{money(spent)} of {money(goal)}</span></div>
+                <progress className={remaining < 0 ? "over-budget" : undefined} aria-label={`${name} budget used`} value={goal ? Math.min(spent, goal) : Number(spent > 0)} max={goal || 1} />
                 <span className={remaining < 0 ? "budget-overage" : "muted"}>
                   {remaining < 0 ? `${money(-remaining)} over budget` : remaining === 0 ? "At budget" : `${money(remaining)} left`}
                 </span>
@@ -130,6 +155,7 @@ export function Home() {
 }
 
 export function Review() {
+  const { budget } = useContext(BudgetContext);
   const { decisions, dispatch } = useContext(ReviewContext);
   const active = transactions.find(txn => !decisions.some(({ id }) => id === txn.id));
   const deferred = decisions.filter(({ category }) => category === null).length;
@@ -162,7 +188,7 @@ export function Review() {
             <div className="category-picker" role="group" aria-label="Choose a category">
               <p>Choose a category</p>
               <div className="chips">{categories.map(item => (
-                <button key={item} type="button" aria-pressed={category === item} onClick={() => setSelection({ id: active.id, category: item })}>{item}</button>
+                <button key={item} type="button" aria-pressed={category === item} onClick={() => setSelection({ id: active.id, category: item })}>{budget.categories[item].name}</button>
               ))}</div>
             </div>
             <Button className="primary" disabled={!category} onClick={() => category && resolve(category)}>Approve &amp; next <ArrowRight size={17} /></Button>
@@ -186,6 +212,7 @@ export function Review() {
 }
 
 export function History() {
+  const { budget } = useContext(BudgetContext);
   const { decisions } = useContext(ReviewContext);
   const [query, setQuery] = useState("");
   const results = transactions.filter(txn => `${txn.merchant} ${txn.account}`.toLowerCase().includes(query.trim().toLowerCase()));
@@ -197,7 +224,7 @@ export function History() {
         {results.map(txn => {
           const decision = decisions.find(({ id }) => id === txn.id);
           const Icon = icons[txn.icon as keyof typeof icons];
-          return <div className="row history-row" key={txn.id}><span className="tile-icon"><Icon size={18} /></span><span><strong>{txn.merchant}</strong><small>{txn.date} · {decision?.category ?? (decision ? "Deferred" : "Needs review")}</small></span><strong className="ml-auto">{money(txn.cents)}</strong></div>;
+          return <div className="row history-row" key={txn.id}><span className="tile-icon"><Icon size={18} /></span><span><strong>{txn.merchant}</strong><small>{txn.date} · {decision?.category ? budget.categories[decision.category].name : decision ? "Deferred" : "Needs review"}</small></span><strong className="ml-auto">{money(txn.cents)}</strong></div>;
         })}
         {!results.length && <p className="muted">No matching transactions.</p>}
       </div>
@@ -206,11 +233,13 @@ export function History() {
 }
 
 export function Settings() {
+  const { budget, ready, saveBudget } = useContext(BudgetContext);
   const { decisions, dispatch } = useContext(ReviewContext);
   const [confirm, setConfirm] = useState(false);
   return (
     <>
       <div className="heading"><h1>Settings</h1></div>
+      {ready && <BudgetForm budget={budget} onSave={saveBudget} />}
       <section className="rows">
         <div className="row history-row"><span className="tile-icon"><CreditCard size={19} /></span><span><strong>Sample accounts</strong><small>Capital One and Alaska Visa</small></span></div>
         <div className="row history-row"><span className="tile-icon"><ArrowDownLeft size={19} /></span><span><strong>Review progress</strong><small>Saved in this browser</small></span></div>
